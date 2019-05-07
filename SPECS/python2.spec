@@ -103,7 +103,7 @@ Summary: An interpreted, interactive, object-oriented programming language
 Name: %{python}
 # Remember to also rebase python2-docs when changing this:
 Version: 2.7.15
-Release: 21%{?dist}
+Release: 22%{?dist}
 License: Python
 Group: Development/Languages
 Requires: %{python}-libs%{?_isa} = %{version}-%{release}
@@ -762,6 +762,12 @@ Patch311: 00311-fix-test_dbm_gnu.patch
 # Resolves: https://bugzilla.redhat.com/show_bug.cgi?id=1649473
 Patch313: 00313-cprofile-sort-option.patch
 
+# 00320 #
+# Security fix for CVE-2019-9636: Information Disclosure due to urlsplit improper NFKC normalization
+# Fixed upstream: https://bugs.python.org/issue36216
+# Resolves: https://bugzilla.redhat.com/show_bug.cgi?id=1693974
+Patch320: 00320-CVE-2019-9636.patch
+
 # (New patches go here ^^^)
 #
 # When adding new patches to "python2" and "python3" in Fedora, EL, etc.,
@@ -1060,6 +1066,7 @@ mv Modules/cryptmodule.c Modules/_cryptmodule.c
 %patch310 -p1
 %patch311 -p1
 %patch313 -p1
+%patch320 -p1
 
 # This shouldn't be necesarry, but is right now (2.2a3)
 find -name "*~" |xargs rm -f
@@ -1991,10 +1998,11 @@ fi
 # ======================================================
 
 %changelog
+* Wed Apr 3 2019 Charalampos Stratakis <cstratak@redhat.com> - 2.7.15-22
+- Security fix for CVE-2019-9636 (rhbz#1693974)
+
 * Wed Dec 12 2018 Tomas Orsava <torsava@redhat.com> - 2.7.15-21
 - Fix Tkinter
-- Undo changes commited by the modularity team, as they are no longer needed
-  and harm functionality
 - Remove wininst exe files, that are no longer included, from the files section
 - Resolves: rhbz#1656488
 
