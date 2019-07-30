@@ -103,7 +103,7 @@ Summary: An interpreted, interactive, object-oriented programming language
 Name: %{python}
 # Remember to also rebase python2-docs when changing this:
 Version: 2.7.15
-Release: 22%{?dist}
+Release: 24%{?dist}
 License: Python
 Group: Development/Languages
 Requires: %{python}-libs%{?_isa} = %{version}-%{release}
@@ -763,10 +763,11 @@ Patch311: 00311-fix-test_dbm_gnu.patch
 Patch313: 00313-cprofile-sort-option.patch
 
 # 00320 #
-# Security fix for CVE-2019-9636: Information Disclosure due to urlsplit improper NFKC normalization
-# Fixed upstream: https://bugs.python.org/issue36216
+# Security fix for CVE-2019-9636 and CVE-2019-10160: Information Disclosure due to urlsplit improper NFKC normalization
+# Fixed upstream: https://bugs.python.org/issue36216 and https://bugs.python.org/issue36742
 # Resolves: https://bugzilla.redhat.com/show_bug.cgi?id=1693974
-Patch320: 00320-CVE-2019-9636.patch
+# and https://bugzilla.redhat.com/show_bug.cgi?id=1714757
+Patch320: 00320-CVE-2019-9636-and-CVE-2019-10160.patch
 
 # (New patches go here ^^^)
 #
@@ -1998,6 +1999,14 @@ fi
 # ======================================================
 
 %changelog
+* Fri Jun 07 2019 Charalampos Stratakis <cstratak@redhat.com> - 2.7.15-24
+- Security fix for CVE-2019-10160
+Resolves: rhbz#1714757
+
+* Fri May 03 2019 Charalampos Stratakis <cstratak@redhat.com> - 2.7.15-23
+- Updated fix for CVE-2019-9636
+Resolves: rhbz#1714757
+
 * Wed Apr 3 2019 Charalampos Stratakis <cstratak@redhat.com> - 2.7.15-22
 - Security fix for CVE-2019-9636 (rhbz#1693974)
 
