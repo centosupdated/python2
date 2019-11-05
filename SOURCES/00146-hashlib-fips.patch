@@ -1,44 +1,252 @@
-diff -up Python-2.7.2/Lib/hashlib.py.hashlib-fips Python-2.7.2/Lib/hashlib.py
---- Python-2.7.2/Lib/hashlib.py.hashlib-fips	2011-06-11 11:46:24.000000000 -0400
-+++ Python-2.7.2/Lib/hashlib.py	2011-09-14 00:21:26.194252001 -0400
-@@ -6,9 +6,12 @@
+From ece76465680b0df5b3fce7bf8ff1ff0253933889 Mon Sep 17 00:00:00 2001
+From: Petr Viktorin <pviktori@redhat.com>
+Date: Mon, 2 Sep 2019 17:33:29 +0200
+Subject: [PATCH 01/11] Remove HASH_OBJ_CONSTRUCTOR
+
+See https://github.com/python/cpython/commit/c7e219132aff1e21cb9ccb0a9b570dc6c750039b
+---
+ Modules/_hashopenssl.c | 59 ------------------------------------------
+ 1 file changed, 59 deletions(-)
+
+diff --git a/Modules/_hashopenssl.c b/Modules/_hashopenssl.c
+index 78445ebabdd3..cb81e9765251 100644
+--- a/Modules/_hashopenssl.c
++++ b/Modules/_hashopenssl.c
+@@ -48,10 +48,6 @@
+  * to allow the user to optimize based on the platform they're using. */
+ #define HASHLIB_GIL_MINSIZE 2048
  
- __doc__ = """hashlib module - A common interface to many hash functions.
+-#ifndef HASH_OBJ_CONSTRUCTOR
+-#define HASH_OBJ_CONSTRUCTOR 0
+-#endif
+-
+ #if defined(OPENSSL_VERSION_NUMBER) && (OPENSSL_VERSION_NUMBER >= 0x00908000)
+ #define _OPENSSL_SUPPORTS_SHA2
+ #endif
+@@ -384,53 +380,6 @@ EVP_repr(PyObject *self)
+     return PyString_FromString(buf);
+ }
  
--new(name, string='') - returns a new hash object implementing the
--                       given hash function; initializing the hash
--                       using the given string data.
-+new(name, string='', usedforsecurity=True)
-+     - returns a new hash object implementing the given hash function;
-+       initializing the hash using the given string data.
-+
-+       "usedforsecurity" is a non-standard extension for better supporting
-+       FIPS-compliant environments (see below)
+-#if HASH_OBJ_CONSTRUCTOR
+-static int
+-EVP_tp_init(EVPobject *self, PyObject *args, PyObject *kwds)
+-{
+-    static char *kwlist[] = {"name", "string", NULL};
+-    PyObject *name_obj = NULL;
+-    Py_buffer view = { 0 };
+-    char *nameStr;
+-    const EVP_MD *digest;
+-
+-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "O|s*:HASH", kwlist,
+-                                     &name_obj, &view)) {
+-        return -1;
+-    }
+-
+-    if (!PyArg_Parse(name_obj, "s", &nameStr)) {
+-        PyErr_SetString(PyExc_TypeError, "name must be a string");
+-        PyBuffer_Release(&view);
+-        return -1;
+-    }
+-
+-    digest = EVP_get_digestbyname(nameStr);
+-    if (!digest) {
+-        PyErr_SetString(PyExc_ValueError, "unknown hash function");
+-        PyBuffer_Release(&view);
+-        return -1;
+-    }
+-    EVP_DigestInit(self->ctx, digest);
+-
+-    self->name = name_obj;
+-    Py_INCREF(self->name);
+-
+-    if (view.obj) {
+-        if (view.len >= HASHLIB_GIL_MINSIZE) {
+-            Py_BEGIN_ALLOW_THREADS
+-            EVP_hash(self, view.buf, view.len);
+-            Py_END_ALLOW_THREADS
+-        } else {
+-            EVP_hash(self, view.buf, view.len);
+-        }
+-        PyBuffer_Release(&view);
+-    }
+-
+-    return 0;
+-}
+-#endif
+-
  
- Named constructor functions are also available, these are much faster
- than using new():
-@@ -24,6 +27,20 @@ the zlib module.
- Choose your hash function wisely.  Some have known collision weaknesses.
- sha384 and sha512 will be slow on 32 bit platforms.
+ PyDoc_STRVAR(hashtype_doc,
+ "A hash represents the object used to calculate a checksum of a\n\
+@@ -487,9 +436,6 @@ static PyTypeObject EVPtype = {
+     0,                  /* tp_descr_set */
+     0,                  /* tp_dictoffset */
+ #endif
+-#if HASH_OBJ_CONSTRUCTOR
+-    (initproc)EVP_tp_init, /* tp_init */
+-#endif
+ };
  
-+Our implementation of hashlib uses OpenSSL.
+ static PyObject *
+@@ -928,11 +874,6 @@ init_hashlib(void)
+         return;
+     }
+ 
+-#if HASH_OBJ_CONSTRUCTOR
+-    Py_INCREF(&EVPtype);
+-    PyModule_AddObject(m, "HASH", (PyObject *)&EVPtype);
+-#endif
+-
+     /* these constants are used by the convenience constructors */
+     INIT_CONSTRUCTOR_CONSTANTS(md5);
+     INIT_CONSTRUCTOR_CONSTANTS(sha1);
+
+From d7339af75678c760f6d6c0eb455b0eb889c22574 Mon Sep 17 00:00:00 2001
+From: Petr Viktorin <pviktori@redhat.com>
+Date: Mon, 2 Sep 2019 18:02:25 +0200
+Subject: [PATCH 02/11] Add the usedforsecurity argument to _hashopenssl
+
+---
+ Modules/_hashopenssl.c | 63 ++++++++++++++++++++++++++++++++----------
+ 1 file changed, 48 insertions(+), 15 deletions(-)
+
+diff --git a/Modules/_hashopenssl.c b/Modules/_hashopenssl.c
+index cb81e9765251..f2dbc095cc66 100644
+--- a/Modules/_hashopenssl.c
++++ b/Modules/_hashopenssl.c
+@@ -441,7 +441,7 @@ static PyTypeObject EVPtype = {
+ static PyObject *
+ EVPnew(PyObject *name_obj,
+        const EVP_MD *digest, const EVP_MD_CTX *initial_ctx,
+-       const unsigned char *cp, Py_ssize_t len)
++       const unsigned char *cp, Py_ssize_t len, int usedforsecurity)
+ {
+     EVPobject *self;
+ 
+@@ -456,7 +456,23 @@ EVPnew(PyObject *name_obj,
+     if (initial_ctx) {
+         EVP_MD_CTX_copy(self->ctx, initial_ctx);
+     } else {
+-        EVP_DigestInit(self->ctx, digest);
++        EVP_MD_CTX_init(self->ctx);
 +
-+OpenSSL has a "FIPS mode", which, if enabled, may restrict the available hashes
-+to only those that are compliant with FIPS regulations.  For example, it may
-+deny the use of MD5, on the grounds that this is not secure for uses such as
-+authentication, system integrity checking, or digital signatures.   
-+
-+If you need to use such a hash for non-security purposes (such as indexing into
-+a data structure for speed), you can override the keyword argument
-+"usedforsecurity" from True to False to signify that your code is not relying
-+on the hash for security purposes, and this will allow the hash to be usable
-+even in FIPS mode.  This is not a standard feature of Python 2.7's hashlib, and
-+is included here to better support FIPS mode.
-+
- Hash objects have these methods:
-  - update(arg): Update the hash object with the string arg. Repeated calls
-                 are equivalent to a single call with the concatenation of all
-@@ -63,76 +80,41 @@ algorithms = __always_supported
++        /*
++        If the user has declared that this digest is being used in a
++        non-security role (e.g. indexing into a data structure), set
++        the exception flag for openssl to allow it
++        */
++        if (!usedforsecurity) {
++#ifdef EVP_MD_CTX_FLAG_NON_FIPS_ALLOW
++            EVP_MD_CTX_set_flags(self->ctx, EVP_MD_CTX_FLAG_NON_FIPS_ALLOW);
++#endif
++        }
++        if (!EVP_DigestInit_ex(self->ctx, digest, NULL)) {
++            _setException(PyExc_ValueError);
++            Py_DECREF(self);
++            return NULL;
++        }
+     }
+ 
+     if (cp && len) {
+@@ -485,15 +501,16 @@ The MD5 and SHA1 algorithms are always supported.\n");
+ static PyObject *
+ EVP_new(PyObject *self, PyObject *args, PyObject *kwdict)
+ {
+-    static char *kwlist[] = {"name", "string", NULL};
++    static char *kwlist[] = {"name", "string", "usedforsecurity", NULL};
+     PyObject *name_obj = NULL;
+     Py_buffer view = { 0 };
+     PyObject *ret_obj;
+     char *name;
+     const EVP_MD *digest;
++    int usedforsecurity = 1;
+ 
+-    if (!PyArg_ParseTupleAndKeywords(args, kwdict, "O|s*:new", kwlist,
+-                                     &name_obj, &view)) {
++    if (!PyArg_ParseTupleAndKeywords(args, kwdict, "O|s*i:new", kwlist,
++                                     &name_obj, &view, &usedforsecurity)) {
+         return NULL;
+     }
+ 
+@@ -506,7 +523,7 @@ EVP_new(PyObject *self, PyObject *args, PyObject *kwdict)
+     digest = EVP_get_digestbyname(name);
+ 
+     ret_obj = EVPnew(name_obj, digest, NULL, (unsigned char*)view.buf,
+-                     view.len);
++                     view.len, usedforsecurity);
+     PyBuffer_Release(&view);
+ 
+     return ret_obj;
+@@ -771,30 +788,46 @@ generate_hash_name_list(void)
+  *  the generic one passing it a python string and are noticeably
+  *  faster than calling a python new() wrapper.  Thats important for
+  *  code that wants to make hashes of a bunch of small strings.
++ *
++ *  For usedforsecurity=False, the optimization is not used.
+  */
+ #define GEN_CONSTRUCTOR(NAME)  \
+     static PyObject * \
+-    EVP_new_ ## NAME (PyObject *self, PyObject *args) \
++    EVP_new_ ## NAME (PyObject *self, PyObject *args, PyObject *kwdict) \
+     { \
++        static char *kwlist[] = {"string", "usedforsecurity", NULL}; \
+         Py_buffer view = { 0 }; \
+         PyObject *ret_obj; \
++        int usedforsecurity=1; \
+      \
+-        if (!PyArg_ParseTuple(args, "|s*:" #NAME , &view)) { \
++        if (!PyArg_ParseTupleAndKeywords( \
++            args, kwdict, "|s*i:" #NAME, kwlist, \
++            &view, &usedforsecurity \
++        )) { \
+             return NULL; \
+         } \
+-     \
+-        ret_obj = EVPnew( \
+-                    CONST_ ## NAME ## _name_obj, \
+-                    NULL, \
+-                    CONST_new_ ## NAME ## _ctx_p, \
+-                    (unsigned char*)view.buf, view.len); \
++        if (usedforsecurity == 0) { \
++            ret_obj = EVPnew( \
++                        CONST_ ## NAME ## _name_obj, \
++                        EVP_get_digestbyname(#NAME), \
++                        NULL, \
++                        (unsigned char*)view.buf, view.len, \
++                        usedforsecurity); \
++        } else { \
++            ret_obj = EVPnew( \
++                        CONST_ ## NAME ## _name_obj, \
++                        NULL, \
++                        CONST_new_ ## NAME ## _ctx_p, \
++                        (unsigned char*)view.buf, view.len, \
++                        usedforsecurity); \
++        } \
+         PyBuffer_Release(&view); \
+         return ret_obj; \
+     }
+ 
+ /* a PyMethodDef structure for the constructor */
+ #define CONSTRUCTOR_METH_DEF(NAME)  \
+-    {"openssl_" #NAME, (PyCFunction)EVP_new_ ## NAME, METH_VARARGS, \
++    {"openssl_" #NAME, (PyCFunction)EVP_new_ ## NAME, METH_VARARGS|METH_KEYWORDS, \
+         PyDoc_STR("Returns a " #NAME \
+                   " hash object; optionally initialized with a string") \
+     }
+
+From c8102e61fb3ade364d4bb7f2fe3f3452e2018ecd Mon Sep 17 00:00:00 2001
+From: David Malcolm <dmalcolm@redhat.com>
+Date: Mon, 2 Sep 2019 17:59:53 +0200
+Subject: [PATCH 03/11] hashlib.py: Avoid the builtin constructor
+
+---
+ Lib/hashlib.py | 58 +++++++++++++-------------------------------------
+ 1 file changed, 15 insertions(+), 43 deletions(-)
+
+diff --git a/Lib/hashlib.py b/Lib/hashlib.py
+index bbd06b9996ee..404ed6891fb9 100644
+--- a/Lib/hashlib.py
++++ b/Lib/hashlib.py
+@@ -69,65 +69,37 @@
                                  'pbkdf2_hmac')
  
  
@@ -85,20 +293,23 @@ diff -up Python-2.7.2/Lib/hashlib.py.hashlib-fips Python-2.7.2/Lib/hashlib.py
          return f
      except (AttributeError, ValueError):
 -        return __get_builtin_constructor(name)
-+        raise
- 
+-
 -
 -def __py_new(name, string=''):
 -    """new(name, string='') - Return a new hashing object using the named algorithm;
 -    optionally initialized with a string.
 -    """
 -    return __get_builtin_constructor(name)(string)
--
--
++        raise
+ 
+ 
 -def __hash_new(name, string=''):
+-    """new(name, string='') - Return a new hashing object using the named algorithm;
+-    optionally initialized with a string.
 +def __hash_new(name, string='', usedforsecurity=True):
-     """new(name, string='') - Return a new hashing object using the named algorithm;
-     optionally initialized with a string.
++    """new(name, string='', usedforsecurity=True) - Return a new hashing object
++    using the named algorithm; optionally initialized with a string.
++    
 +    Override 'usedforsecurity' to False when using for non-security purposes in
 +    a FIPS environment
      """
@@ -106,58 +317,184 @@ diff -up Python-2.7.2/Lib/hashlib.py.hashlib-fips Python-2.7.2/Lib/hashlib.py
 -        return _hashlib.new(name, string)
 +        return _hashlib.new(name, string, usedforsecurity)
      except ValueError:
--        # If the _hashlib module (OpenSSL) doesn't support the named
--        # hash, try using our builtin implementations.
--        # This allows for SHA224/256 and SHA384/512 support even though
--        # the OpenSSL library prior to 0.9.8 doesn't provide them.
+         # If the _hashlib module (OpenSSL) doesn't support the named
+         # hash, try using our builtin implementations.
+         # This allows for SHA224/256 and SHA384/512 support even though
+         # the OpenSSL library prior to 0.9.8 doesn't provide them.
 -        return __get_builtin_constructor(name)(string)
--
 +        raise
  
- try:
-     import _hashlib
-     new = __hash_new
-     __get_hash = __get_openssl_constructor
-     algorithms_available = algorithms_available.union(
-         _hashlib.openssl_md_meth_names)
- except ImportError:
--    new = __py_new
--    __get_hash = __get_builtin_constructor
-+    # We don't build the legacy modules
-+    raise
  
- for __func_name in __always_supported:
-     # try them all, some may not work due to the OpenSSL
-@@ -143,4 +125,4 @@ for __func_name in __always_supported:
+ try:
+@@ -218,4 +190,4 @@ def prf(msg, inner=inner, outer=outer):
  
  # Cleanup locals()
  del __always_supported, __func_name, __get_hash
 -del __py_new, __hash_new, __get_openssl_constructor
 +del __hash_new, __get_openssl_constructor
-diff -up Python-2.7.2/Lib/test/test_hashlib.py.hashlib-fips Python-2.7.2/Lib/test/test_hashlib.py
---- Python-2.7.2/Lib/test/test_hashlib.py.hashlib-fips	2011-06-11 11:46:25.000000000 -0400
-+++ Python-2.7.2/Lib/test/test_hashlib.py	2011-09-14 01:08:55.525254195 -0400
-@@ -32,6 +32,19 @@ def hexstr(s):
+
+From 2ade3e5a6c5732c0692c4cc2235a2bbe0948f50b Mon Sep 17 00:00:00 2001
+From: David Malcolm <dmalcolm@redhat.com>
+Date: Mon, 2 Sep 2019 17:56:46 +0200
+Subject: [PATCH 04/11] Adjust docstrings & comments
+
+---
+ Lib/hashlib.py         | 29 ++++++++++++++++++++++-------
+ Modules/_hashopenssl.c |  9 ++++++++-
+ 2 files changed, 30 insertions(+), 8 deletions(-)
+
+diff --git a/Lib/hashlib.py b/Lib/hashlib.py
+index 404ed6891fb9..46d0b470ab4a 100644
+--- a/Lib/hashlib.py
++++ b/Lib/hashlib.py
+@@ -6,9 +6,12 @@
+ 
+ __doc__ = """hashlib module - A common interface to many hash functions.
+ 
+-new(name, string='') - returns a new hash object implementing the
+-                       given hash function; initializing the hash
+-                       using the given string data.
++new(name, string='', usedforsecurity=True)
++     - returns a new hash object implementing the given hash function;
++       initializing the hash using the given string data.
++
++       "usedforsecurity" is a non-standard extension for better supporting
++       FIPS-compliant environments (see below)
+ 
+ Named constructor functions are also available, these are much faster
+ than using new():
+@@ -25,6 +28,20 @@
+ Choose your hash function wisely.  Some have known collision weaknesses.
+ sha384 and sha512 will be slow on 32 bit platforms.
+ 
++Our implementation of hashlib uses OpenSSL.
++
++OpenSSL has a "FIPS mode", which, if enabled, may restrict the available hashes
++to only those that are compliant with FIPS regulations.  For example, it may
++deny the use of MD5, on the grounds that this is not secure for uses such as
++authentication, system integrity checking, or digital signatures.
++
++If you need to use such a hash for non-security purposes (such as indexing into
++a data structure for speed), you can override the keyword argument
++"usedforsecurity" from True to False to signify that your code is not relying
++on the hash for security purposes, and this will allow the hash to be usable
++even in FIPS mode.  This is not a standard feature of Python 2.7's hashlib, and
++is included here to better support FIPS mode.
++
+ Hash objects have these methods:
+  - update(arg): Update the hash object with the string arg. Repeated calls
+                 are equivalent to a single call with the concatenation of all
+@@ -82,6 +99,7 @@ def __get_openssl_constructor(name):
+         # Use the C function directly (very fast)
+         return f
+     except (AttributeError, ValueError):
++        # RHEL only: Fallbacks removed; we always use OpenSSL for hashes.
+         raise
+ 
+ 
+@@ -95,10 +113,7 @@ def __hash_new(name, string='', usedforsecurity=True):
+     try:
+         return _hashlib.new(name, string, usedforsecurity)
+     except ValueError:
+-        # If the _hashlib module (OpenSSL) doesn't support the named
+-        # hash, try using our builtin implementations.
+-        # This allows for SHA224/256 and SHA384/512 support even though
+-        # the OpenSSL library prior to 0.9.8 doesn't provide them.
++        # RHEL only: Fallbacks removed; we always use OpenSSL for hashes.
+         raise
+ 
+ 
+diff --git a/Modules/_hashopenssl.c b/Modules/_hashopenssl.c
+index f2dbc095cc66..d24432e048bf 100644
+--- a/Modules/_hashopenssl.c
++++ b/Modules/_hashopenssl.c
+@@ -496,7 +496,14 @@ PyDoc_STRVAR(EVP_new__doc__,
+ An optional string argument may be provided and will be\n\
+ automatically hashed.\n\
+ \n\
+-The MD5 and SHA1 algorithms are always supported.\n");
++The MD5 and SHA1 algorithms are always supported.\n \
++\n\
++An optional \"usedforsecurity=True\" keyword argument is provided for use in\n\
++environments that enforce FIPS-based restrictions.  Some implementations of\n\
++OpenSSL can be configured to prevent the usage of non-secure algorithms (such\n\
++as MD5).  If you have a non-security use for these algorithms (e.g. a hash\n\
++table), you can override this argument by marking the callsite as\n\
++\"usedforsecurity=False\".");
+ 
+ static PyObject *
+ EVP_new(PyObject *self, PyObject *args, PyObject *kwdict)
+
+From 6698e1d84c3f19bbb4438b2b2c78a5ef8bd5ad42 Mon Sep 17 00:00:00 2001
+From: Petr Viktorin <pviktori@redhat.com>
+Date: Thu, 29 Aug 2019 10:25:28 +0200
+Subject: [PATCH 05/11] Expose OpenSSL FIPS_mode as _hashlib.get_fips_mode
+
+---
+ Modules/_hashopenssl.c | 22 ++++++++++++++++++++++
+ 1 file changed, 22 insertions(+)
+
+diff --git a/Modules/_hashopenssl.c b/Modules/_hashopenssl.c
+index d24432e048bf..74f9ab9ec150 100644
+--- a/Modules/_hashopenssl.c
++++ b/Modules/_hashopenssl.c
+@@ -860,10 +860,32 @@ GEN_CONSTRUCTOR(sha384)
+ GEN_CONSTRUCTOR(sha512)
+ #endif
+ 
++static PyObject *
++_hashlib_get_fips_mode(PyObject *module, PyObject *unused)
++{
++    // XXX: This function skips error checking.
++    // This is only appropriate for RHEL.
++
++    // From the OpenSSL docs:
++    // "If the library was built without support of the FIPS Object Module,
++    // then the function will return 0 with an error code of
++    // CRYPTO_R_FIPS_MODE_NOT_SUPPORTED (0x0f06d065)."
++    // In RHEL:
++    // * we do build with FIPS, so the function always succeeds
++    // * even if it didn't, people seem used to errors being left on the
++    //   OpenSSL error stack.
++
++    // For more info, see:
++    //  https://bugzilla.redhat.com/show_bug.cgi?id=1745499
++
++    return PyInt_FromLong(FIPS_mode());
++}
++
+ /* List of functions exported by this module */
+ 
+ static struct PyMethodDef EVP_functions[] = {
+     {"new", (PyCFunction)EVP_new, METH_VARARGS|METH_KEYWORDS, EVP_new__doc__},
++    {"get_fips_mode", (PyCFunction)_hashlib_get_fips_mode, METH_NOARGS, NULL},
+     CONSTRUCTOR_METH_DEF(md5),
+     CONSTRUCTOR_METH_DEF(sha1),
+ #ifdef _OPENSSL_SUPPORTS_SHA2
+
+From 9a8833619658c6be5ca72c60189a64da05536d85 Mon Sep 17 00:00:00 2001
+From: David Malcolm <dmalcolm@redhat.com>
+Date: Mon, 2 Sep 2019 18:00:26 +0200
+Subject: [PATCH 06/11] Adjust tests
+
+---
+ Lib/test/test_hashlib.py | 118 ++++++++++++++++++++++++---------------
+ 1 file changed, 74 insertions(+), 44 deletions(-)
+
+diff --git a/Lib/test/test_hashlib.py b/Lib/test/test_hashlib.py
+index b8d6388feaf9..b03fc84f82b4 100644
+--- a/Lib/test/test_hashlib.py
++++ b/Lib/test/test_hashlib.py
+@@ -34,6 +34,8 @@ def hexstr(s):
          r = r + h[(i >> 4) & 0xF] + h[i & 0xF]
      return r
  
-+def openssl_enforces_fips():
-+    # Use the "openssl" command (if present) to try to determine if the local
-+    # OpenSSL is configured to enforce FIPS
-+    from subprocess import Popen, PIPE
-+    try:
-+        p = Popen(['openssl', 'md5'],
-+                  stdin=PIPE, stdout=PIPE, stderr=PIPE)
-+    except OSError:
-+        # "openssl" command not found
-+        return False
-+    stdout, stderr = p.communicate(input=b'abc')
-+    return b'unknown cipher' in stderr
-+OPENSSL_ENFORCES_FIPS = openssl_enforces_fips()
++from _hashlib import get_fips_mode
++
  
  class HashLibTestCase(unittest.TestCase):
      supported_hash_names = ( 'md5', 'MD5', 'sha1', 'SHA1',
-@@ -61,10 +74,10 @@ class HashLibTestCase(unittest.TestCase)
+@@ -63,10 +65,10 @@ def __init__(self, *args, **kwargs):
          # of hashlib.new given the algorithm name.
          for algorithm, constructors in self.constructors_to_test.items():
              constructors.add(getattr(hashlib, algorithm))
@@ -171,7 +508,7 @@ diff -up Python-2.7.2/Lib/test/test_hashlib.py.hashlib-fips Python-2.7.2/Lib/tes
              constructors.add(_test_algorithm_via_hashlib_new)
  
          _hashlib = self._conditional_import_module('_hashlib')
-@@ -78,28 +91,13 @@ class HashLibTestCase(unittest.TestCase)
+@@ -80,28 +82,13 @@ def _test_algorithm_via_hashlib_new(data=None, _alg=algorithm):
                  if constructor:
                      constructors.add(constructor)
  
@@ -201,7 +538,7 @@ diff -up Python-2.7.2/Lib/test/test_hashlib.py.hashlib-fips Python-2.7.2/Lib/tes
              c.hexdigest()
  
      def test_algorithms_attribute(self):
-@@ -115,28 +113,9 @@ class HashLibTestCase(unittest.TestCase)
+@@ -122,28 +109,9 @@ def test_unknown_hash(self):
          self.assertRaises(ValueError, hashlib.new, 'spam spam spam spam spam')
          self.assertRaises(TypeError, hashlib.new, 1)
  
@@ -231,7 +568,7 @@ diff -up Python-2.7.2/Lib/test/test_hashlib.py.hashlib-fips Python-2.7.2/Lib/tes
              self.assertTrue(hexstr(h.digest()) == h.hexdigest())
  
      def test_large_update(self):
-@@ -145,16 +125,16 @@ class HashLibTestCase(unittest.TestCase)
+@@ -153,16 +121,16 @@ def test_large_update(self):
          abcs = aas + bees + cees
  
          for name in self.supported_hash_names:
@@ -251,7 +588,7 @@ diff -up Python-2.7.2/Lib/test/test_hashlib.py.hashlib-fips Python-2.7.2/Lib/tes
              self.assertEqual(m1.digest(), m3.digest(), name+' new problem.')
  
      def check(self, name, data, digest):
-@@ -162,7 +142,7 @@ class HashLibTestCase(unittest.TestCase)
+@@ -170,7 +138,7 @@ def check(self, name, data, digest):
          # 2 is for hashlib.name(...) and hashlib.new(name, ...)
          self.assertGreaterEqual(len(constructors), 2)
          for hash_object_constructor in constructors:
@@ -260,54 +597,53 @@ diff -up Python-2.7.2/Lib/test/test_hashlib.py.hashlib-fips Python-2.7.2/Lib/tes
              self.assertEqual(
                      computed, digest,
                      "Hash algorithm %s constructed using %s returned hexdigest"
-@@ -172,7 +152,8 @@ class HashLibTestCase(unittest.TestCase)
+@@ -195,7 +163,7 @@ def check_update(self, name, data, digest):
  
      def check_unicode(self, algorithm_name):
          # Unicode objects are not allowed as input.
 -        expected = hashlib.new(algorithm_name, str(u'spam')).hexdigest()
-+        expected = hashlib.new(algorithm_name, str(u'spam'),
-+                               usedforsecurity=False).hexdigest()
++        expected = hashlib.new(algorithm_name, str(u'spam'), usedforsecurity=False).hexdigest()
          self.check(algorithm_name, u'spam', expected)
  
      def test_unicode(self):
-@@ -354,6 +335,70 @@ class HashLibTestCase(unittest.TestCase)
-         self.assertEqual(expected_hash, hasher.hexdigest())
+@@ -393,6 +361,68 @@ def hash_in_chunks(chunk_size):
  
+         self.assertEqual(expected_hash, hasher.hexdigest())
  
 +    def test_issue9146(self):
 +        # Ensure that various ways to use "MD5" from "hashlib" don't segfault:
 +        m = hashlib.md5(usedforsecurity=False)
 +        m.update(b'abc\n')
 +        self.assertEquals(m.hexdigest(), "0bee89b07a248e27c83fc3d5951213c1")
-+        
++
 +        m = hashlib.new('md5', usedforsecurity=False)
 +        m.update(b'abc\n')
 +        self.assertEquals(m.hexdigest(), "0bee89b07a248e27c83fc3d5951213c1")
-+        
++
 +        m = hashlib.md5(b'abc\n', usedforsecurity=False)
 +        self.assertEquals(m.hexdigest(), "0bee89b07a248e27c83fc3d5951213c1")
-+        
++
 +        m = hashlib.new('md5', b'abc\n', usedforsecurity=False)
 +        self.assertEquals(m.hexdigest(), "0bee89b07a248e27c83fc3d5951213c1")
 +
-+    def assertRaisesUnknownCipher(self, callable_obj=None, *args, **kwargs):
++    def assertRaisesDisabledForFIPS(self, callable_obj=None, *args, **kwargs):
 +        try:
 +            callable_obj(*args, **kwargs)
 +        except ValueError, e:
-+            if not e.args[0].endswith('unknown cipher'):
++            if not e.args[0].endswith('disabled for FIPS'):
 +                self.fail('Incorrect exception raised')
 +        else:
 +            self.fail('Exception was not raised')
 +
-+    @unittest.skipUnless(OPENSSL_ENFORCES_FIPS,
++    @unittest.skipUnless(get_fips_mode(),
 +                         'FIPS enforcement required for this test.')
-+    def test_hashlib_fips_mode(self):        
++    def test_hashlib_fips_mode(self):
 +        # Ensure that we raise a ValueError on vanilla attempts to use MD5
 +        # in hashlib in a FIPS-enforced setting:
-+        self.assertRaisesUnknownCipher(hashlib.md5)
-+        self.assertRaisesUnknownCipher(hashlib.new, 'md5')
++        self.assertRaisesDisabledForFIPS(hashlib.md5)
++        self.assertRaisesDisabledForFIPS(hashlib.new, 'md5')
 +
-+    @unittest.skipUnless(OPENSSL_ENFORCES_FIPS,
++    @unittest.skipUnless(get_fips_mode(),
 +                         'FIPS enforcement required for this test.')
 +    def test_hashopenssl_fips_mode(self):
 +        # Verify the _hashlib module's handling of md5:
@@ -317,56 +653,43 @@ diff -up Python-2.7.2/Lib/test/test_hashlib.py.hashlib-fips Python-2.7.2/Lib/tes
 +
 +        # Ensure that _hashlib raises a ValueError on vanilla attempts to
 +        # use MD5 in a FIPS-enforced setting:
-+        self.assertRaisesUnknownCipher(_hashlib.openssl_md5)
-+        self.assertRaisesUnknownCipher(_hashlib.new, 'md5')
++        self.assertRaisesDisabledForFIPS(_hashlib.openssl_md5)
++        self.assertRaisesDisabledForFIPS(_hashlib.new, 'md5')
 +
 +        # Ensure that in such a setting we can whitelist a callsite with
 +        # usedforsecurity=False and have it succeed:
 +        m = _hashlib.openssl_md5(usedforsecurity=False)
 +        m.update('abc\n')
 +        self.assertEquals(m.hexdigest(), "0bee89b07a248e27c83fc3d5951213c1")
-+        
++
 +        m = _hashlib.new('md5', usedforsecurity=False)
 +        m.update('abc\n')
 +        self.assertEquals(m.hexdigest(), "0bee89b07a248e27c83fc3d5951213c1")
-+        
++
 +        m = _hashlib.openssl_md5('abc\n', usedforsecurity=False)
 +        self.assertEquals(m.hexdigest(), "0bee89b07a248e27c83fc3d5951213c1")
-+        
++
 +        m = _hashlib.new('md5', 'abc\n', usedforsecurity=False)
 +        self.assertEquals(m.hexdigest(), "0bee89b07a248e27c83fc3d5951213c1")
-+        
 +
-+
+ 
  class KDFTests(unittest.TestCase):
      pbkdf2_test_vectors = [
-         (b'password', b'salt', 1, None),
-diff -up Python-2.7.2/Modules/Setup.dist.hashlib-fips Python-2.7.2/Modules/Setup.dist
---- Python-2.7.2/Modules/Setup.dist.hashlib-fips	2011-09-14 00:21:26.163252001 -0400
-+++ Python-2.7.2/Modules/Setup.dist	2011-09-14 00:21:26.201252001 -0400
-@@ -248,14 +248,14 @@ imageop imageop.c	# Operations on images
- # Message-Digest Algorithm, described in RFC 1321.  The necessary files
- # md5.c and md5.h are included here.
- 
--_md5 md5module.c md5.c
-+#_md5 md5module.c md5.c
- 
- 
- # The _sha module implements the SHA checksum algorithms.
- # (NIST's Secure Hash Algorithms.)
--_sha shamodule.c
--_sha256 sha256module.c
--_sha512 sha512module.c
-+#_sha shamodule.c
-+#_sha256 sha256module.c
-+#_sha512 sha512module.c
- 
- 
- # SGI IRIX specific modules -- off by default.
-diff -up Python-2.7.2/setup.py.hashlib-fips Python-2.7.2/setup.py
---- Python-2.7.2/setup.py.hashlib-fips	2011-09-14 00:21:25.722252001 -0400
-+++ Python-2.7.2/setup.py	2011-09-14 00:21:26.203252001 -0400
-@@ -768,21 +768,6 @@ class PyBuildExt(build_ext):
+
+From 31e527aa4f57845dfb0c3dd4f0e9192af5a5b4e2 Mon Sep 17 00:00:00 2001
+From: David Malcolm <dmalcolm@redhat.com>
+Date: Mon, 2 Sep 2019 18:00:47 +0200
+Subject: [PATCH 07/11] Don't build non-OpenSSL hash implementations
+
+---
+ setup.py | 15 ---------------
+ 1 file changed, 15 deletions(-)
+
+diff --git a/setup.py b/setup.py
+index 33cecc687573..272d2f1b5bb8 100644
+--- a/setup.py
++++ b/setup.py
+@@ -874,21 +874,6 @@ def detect_modules(self):
                  print ("warning: openssl 0x%08x is too old for _hashlib" %
                         openssl_ver)
                  missing.append('_hashlib')
@@ -388,345 +711,134 @@ diff -up Python-2.7.2/setup.py.hashlib-fips Python-2.7.2/setup.py
  
          # Modules that provide persistent dictionary-like semantics.  You will
          # probably want to arrange for at least one of them to be available on
---- Python-2.7.8/Modules/_hashopenssl.c.orig	2014-06-30 04:05:41.000000000 +0200
-+++ Python-2.7.8/Modules/_hashopenssl.c	2014-07-14 14:21:59.546386572 +0200
-@@ -36,6 +36,8 @@
- #endif
- 
- /* EVP is the preferred interface to hashing in OpenSSL */
-+#include <openssl/ssl.h>
-+#include <openssl/err.h>
- #include <openssl/evp.h>
- #include <openssl/hmac.h>
- #include <openssl/err.h>
-@@ -67,11 +69,19 @@
- 
- static PyTypeObject EVPtype;
- 
-+/* Struct to hold all the cached information we need on a specific algorithm.
-+   We have one of these per algorithm */
-+typedef struct {
-+    PyObject *name_obj;
-+    EVP_MD_CTX ctxs[2];
-+    /* ctx_ptrs will point to ctxs unless an error occurred, when it will
-+       be NULL: */
-+    EVP_MD_CTX *ctx_ptrs[2];
-+    PyObject *error_msgs[2];
-+} EVPCachedInfo;
- 
--#define DEFINE_CONSTS_FOR_NEW(Name)  \
--    static PyObject *CONST_ ## Name ## _name_obj = NULL; \
--    static EVP_MD_CTX CONST_new_ ## Name ## _ctx; \
--    static EVP_MD_CTX *CONST_new_ ## Name ## _ctx_p = NULL;
-+#define DEFINE_CONSTS_FOR_NEW(Name) \
-+    static EVPCachedInfo cached_info_ ##Name;
- 
- DEFINE_CONSTS_FOR_NEW(md5)
- DEFINE_CONSTS_FOR_NEW(sha1)
-@@ -117,6 +127,48 @@
-     }
- }
- 
-+static void
-+mc_ctx_init(EVP_MD_CTX *ctx, int usedforsecurity)
-+{
-+    EVP_MD_CTX_init(ctx);
-+
-+    /*
-+      If the user has declared that this digest is being used in a
-+      non-security role (e.g. indexing into a data structure), set
-+      the exception flag for openssl to allow it
-+    */
-+    if (!usedforsecurity) {
-+#ifdef EVP_MD_CTX_FLAG_NON_FIPS_ALLOW
-+        EVP_MD_CTX_set_flags(ctx,
-+                             EVP_MD_CTX_FLAG_NON_FIPS_ALLOW);
-+#endif
-+    }
-+}
-+
-+/* Get an error msg for the last error as a PyObject */
-+static PyObject *
-+error_msg_for_last_error(void)
-+{
-+    char *errstr;
-+
-+    errstr = ERR_error_string(ERR_peek_last_error(), NULL);
-+    ERR_clear_error();
-+
-+    return PyString_FromString(errstr); /* Can be NULL */
-+}
-+
-+static void
-+set_evp_exception(void)
-+{
-+    char *errstr;
-+
-+    errstr = ERR_error_string(ERR_peek_last_error(), NULL);
-+    ERR_clear_error();
-+
-+    PyErr_SetString(PyExc_ValueError, errstr);
-+}
-+
-+
- /* Internal methods for a hash object */
- 
- static void
-@@ -315,14 +367,15 @@
- static int
- EVP_tp_init(EVPobject *self, PyObject *args, PyObject *kwds)
- {
--    static char *kwlist[] = {"name", "string", NULL};
-+    static char *kwlist[] = {"name", "string", "usedforsecurity", NULL};
-     PyObject *name_obj = NULL;
-+    int usedforsecurity = 1;
-     Py_buffer view = { 0 };
-     char *nameStr;
-     const EVP_MD *digest;
- 
--    if (!PyArg_ParseTupleAndKeywords(args, kwds, "O|s*:HASH", kwlist,
--                                     &name_obj, &view)) {
-+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "O|s*i:HASH", kwlist,
-+                                     &name_obj, &view, &usedforsecurity)) {
-         return -1;
-     }
- 
-@@ -338,7 +391,12 @@
-         PyBuffer_Release(&view);
-         return -1;
-     }
--    EVP_DigestInit(&self->ctx, digest);
-+    mc_ctx_init(&self->ctx, usedforsecurity);
-+    if (!EVP_DigestInit_ex(&self->ctx, digest, NULL)) {
-+        set_evp_exception();
-+        PyBuffer_Release(&view);
-+        return -1;
-+    }
- 
-     self->name = name_obj;
-     Py_INCREF(self->name);
-@@ -422,7 +480,8 @@
- static PyObject *
- EVPnew(PyObject *name_obj,
-        const EVP_MD *digest, const EVP_MD_CTX *initial_ctx,
--       const unsigned char *cp, Py_ssize_t len)
-+       const unsigned char *cp, Py_ssize_t len,
-+       int usedforsecurity)
- {
-     EVPobject *self;
- 
-@@ -437,7 +496,12 @@
-     if (initial_ctx) {
-         EVP_MD_CTX_copy(&self->ctx, initial_ctx);
-     } else {
--        EVP_DigestInit(&self->ctx, digest);
-+        mc_ctx_init(&self->ctx, usedforsecurity);
-+        if (!EVP_DigestInit_ex(&self->ctx, digest, NULL)) {
-+            set_evp_exception();
-+            Py_DECREF(self);
-+            return NULL;
-+        }
-     }
- 
-     if (cp && len) {
-@@ -461,20 +525,28 @@
- An optional string argument may be provided and will be\n\
- automatically hashed.\n\
- \n\
--The MD5 and SHA1 algorithms are always supported.\n");
-+The MD5 and SHA1 algorithms are always supported.\n\
-+\n\
-+An optional \"usedforsecurity=True\" keyword argument is provided for use in\n\
-+environments that enforce FIPS-based restrictions.  Some implementations of\n\
-+OpenSSL can be configured to prevent the usage of non-secure algorithms (such\n\
-+as MD5).  If you have a non-security use for these algorithms (e.g. a hash\n\
-+table), you can override this argument by marking the callsite as\n\
-+\"usedforsecurity=False\".");
- 
- static PyObject *
- EVP_new(PyObject *self, PyObject *args, PyObject *kwdict)
- {
--    static char *kwlist[] = {"name", "string", NULL};
-+    static char *kwlist[] = {"name", "string", "usedforsecurity", NULL};
-     PyObject *name_obj = NULL;
-     Py_buffer view = { 0 };
-     PyObject *ret_obj;
-     char *name;
-     const EVP_MD *digest;
-+    int usedforsecurity = 1;
- 
--    if (!PyArg_ParseTupleAndKeywords(args, kwdict, "O|s*:new", kwlist,
--                                     &name_obj, &view)) {
-+    if (!PyArg_ParseTupleAndKeywords(args, kwdict, "O|s*i:new", kwlist,
-+                                     &name_obj, &view, &usedforsecurity)) {
-         return NULL;
-     }
- 
-@@ -487,7 +559,7 @@
-     digest = EVP_get_digestbyname(name);
- 
-     ret_obj = EVPnew(name_obj, digest, NULL, (unsigned char*)view.buf,
--                     view.len);
-+                     view.len, usedforsecurity);
-     PyBuffer_Release(&view);
- 
-     return ret_obj;
-@@ -713,51 +785,111 @@
- 
- 
- /*
-- *  This macro generates constructor function definitions for specific
-- *  hash algorithms.  These constructors are much faster than calling
-- *  the generic one passing it a python string and are noticably
-- *  faster than calling a python new() wrapper.  Thats important for
-+ *  This macro and function generates a family of constructor function
-+ *  definitions for specific hash algorithms.  These constructors are much
-+ *  faster than calling the generic one passing it a python string and are
-+ *  noticably faster than calling a python new() wrapper.  That's important for
-  *  code that wants to make hashes of a bunch of small strings.
-  */
- #define GEN_CONSTRUCTOR(NAME)  \
-     static PyObject * \
--    EVP_new_ ## NAME (PyObject *self, PyObject *args) \
-+    EVP_new_ ## NAME (PyObject *self, PyObject *args, PyObject *kwdict) \
-     { \
--        Py_buffer view = { 0 }; \
--        PyObject *ret_obj; \
--     \
--        if (!PyArg_ParseTuple(args, "|s*:" #NAME , &view)) { \
--            return NULL; \
--        } \
--     \
--        ret_obj = EVPnew( \
--                    CONST_ ## NAME ## _name_obj, \
--                    NULL, \
--                    CONST_new_ ## NAME ## _ctx_p, \
--                    (unsigned char*)view.buf, view.len); \
--        PyBuffer_Release(&view); \
--        return ret_obj; \
-+        return implement_specific_EVP_new(self, args, kwdict,       \
-+                                          "|s*i:" #NAME,            \
-+                                          &cached_info_ ## NAME );  \
-     }
- 
-+static PyObject *
-+implement_specific_EVP_new(PyObject *self, PyObject *args, PyObject *kwdict,
-+                           const char *format,
-+                           EVPCachedInfo *cached_info)
-+{
-+    static char *kwlist[] = {"string", "usedforsecurity", NULL};
-+    Py_buffer view = { 0 };
-+    int usedforsecurity = 1;
-+    int idx;
-+    PyObject *ret_obj = NULL;
-+
-+    assert(cached_info);
-+
-+    if (!PyArg_ParseTupleAndKeywords(args, kwdict, format, kwlist,
-+                                     &view, &usedforsecurity)) {
-+        return NULL;
-+    }
-+
-+    idx = usedforsecurity ? 1 : 0;
-+
-+    /*
-+     * If an error occurred during creation of the global content, the ctx_ptr
-+     * will be NULL, and the error_msg will hopefully be non-NULL:
-+     */
-+    if (cached_info->ctx_ptrs[idx]) {
-+        /* We successfully initialized this context; copy it: */
-+        ret_obj = EVPnew(cached_info->name_obj,
-+                         NULL,
-+                         cached_info->ctx_ptrs[idx],
-+                         (unsigned char*)view.buf, view.len,
-+                         usedforsecurity);
-+    } else {
-+        /* Some kind of error happened initializing the global context for
-+           this (digest, usedforsecurity) pair.
-+           Raise an exception with the saved error message: */
-+        if (cached_info->error_msgs[idx]) {
-+            PyErr_SetObject(PyExc_ValueError, cached_info->error_msgs[idx]);
-+        } else {
-+            PyErr_SetString(PyExc_ValueError, "Error initializing hash");
-+        }
-+    }
-+
-+    PyBuffer_Release(&view);
-+
-+    return ret_obj;
-+}
-+
- /* a PyMethodDef structure for the constructor */
- #define CONSTRUCTOR_METH_DEF(NAME)  \
--    {"openssl_" #NAME, (PyCFunction)EVP_new_ ## NAME, METH_VARARGS, \
-+    {"openssl_" #NAME, (PyCFunction)EVP_new_ ## NAME, \
-+        METH_VARARGS |METH_KEYWORDS, \
-         PyDoc_STR("Returns a " #NAME \
-                   " hash object; optionally initialized with a string") \
-     }
- 
--/* used in the init function to setup a constructor: initialize OpenSSL
--   constructor constants if they haven't been initialized already.  */
--#define INIT_CONSTRUCTOR_CONSTANTS(NAME)  do { \
--    if (CONST_ ## NAME ## _name_obj == NULL) { \
--    CONST_ ## NAME ## _name_obj = PyString_FromString(#NAME); \
--        if (EVP_get_digestbyname(#NAME)) { \
--            CONST_new_ ## NAME ## _ctx_p = &CONST_new_ ## NAME ## _ctx; \
+
+From e9cd6a63ce17a0120b1d017bf08f05f3ed223bb1 Mon Sep 17 00:00:00 2001
+From: Petr Viktorin <pviktori@redhat.com>
+Date: Mon, 2 Sep 2019 18:33:22 +0200
+Subject: [PATCH 08/11] Allow for errros in pre-created context creation
+
+---
+ Modules/_hashopenssl.c | 6 ++++--
+ 1 file changed, 4 insertions(+), 2 deletions(-)
+
+diff --git a/Modules/_hashopenssl.c b/Modules/_hashopenssl.c
+index 74f9ab9ec150..7609e9e490f0 100644
+--- a/Modules/_hashopenssl.c
++++ b/Modules/_hashopenssl.c
+@@ -813,7 +813,7 @@ generate_hash_name_list(void)
+         )) { \
+             return NULL; \
+         } \
+-        if (usedforsecurity == 0) { \
++        if (usedforsecurity == 0 || CONST_new_ ## NAME ## _ctx_p == NULL) { \
+             ret_obj = EVPnew( \
+                         CONST_ ## NAME ## _name_obj, \
+                         EVP_get_digestbyname(#NAME), \
+@@ -846,7 +846,9 @@ generate_hash_name_list(void)
+     CONST_ ## NAME ## _name_obj = PyString_FromString(#NAME); \
+         if (EVP_get_digestbyname(#NAME)) { \
+             CONST_new_ ## NAME ## _ctx_p = EVP_MD_CTX_new(); \
 -            EVP_DigestInit(CONST_new_ ## NAME ## _ctx_p, EVP_get_digestbyname(#NAME)); \
--        } \
--    } \
-+/*
-+  Macro/function pair to set up the constructors.
-+
-+  Try to initialize a context for each hash twice, once with
-+  EVP_MD_CTX_FLAG_NON_FIPS_ALLOW and once without.
-+
-+  Any that have errors during initialization will end up wit a NULL ctx_ptrs
-+  entry, and err_msgs will be set (unless we're very low on memory)
-+*/
-+#define INIT_CONSTRUCTOR_CONSTANTS(NAME)  do {    \
-+    init_constructor_constant(&cached_info_ ## NAME, #NAME); \
++            if (!EVP_DigestInit(CONST_new_ ## NAME ## _ctx_p, EVP_get_digestbyname(#NAME))) { \
++                CONST_new_ ## NAME ## _ctx_p = NULL; \
++            } \
+         } \
+     } \
  } while (0);
+
+From d0465ea1c07f24067b4d6f60f73a29c82f2ad03f Mon Sep 17 00:00:00 2001
+From: David Malcolm <dmalcolm@redhat.com>
+Date: Mon, 2 Sep 2019 18:40:08 +0200
+Subject: [PATCH 09/11] use SHA-256 rather than MD5 in
+ multiprocessing.connection (patch 169; rhbz#879695)
+
+---
+ Lib/multiprocessing/connection.py | 12 ++++++++++--
+ 1 file changed, 10 insertions(+), 2 deletions(-)
+
+diff --git a/Lib/multiprocessing/connection.py b/Lib/multiprocessing/connection.py
+index 645a26f069ea..d4dc6ac19d53 100644
+--- a/Lib/multiprocessing/connection.py
++++ b/Lib/multiprocessing/connection.py
+@@ -56,6 +56,10 @@
+ # A very generous timeout when it comes to local connections...
+ CONNECTION_TIMEOUT = 20.
  
-+static void
-+init_constructor_constant(EVPCachedInfo *cached_info, const char *name)
-+{
-+    assert(cached_info);
-+    cached_info->name_obj = PyString_FromString(name);
-+    if (EVP_get_digestbyname(name)) {
-+        int i;
-+        for (i=0; i<2; i++) {
-+            mc_ctx_init(&cached_info->ctxs[i], i);
-+            if (EVP_DigestInit_ex(&cached_info->ctxs[i],
-+                                  EVP_get_digestbyname(name), NULL)) {
-+                /* Success: */
-+                cached_info->ctx_ptrs[i] = &cached_info->ctxs[i];
-+            } else {
-+                /* Failure: */
-+                cached_info->ctx_ptrs[i] = NULL;
-+                cached_info->error_msgs[i] = error_msg_for_last_error();
-+            }
-+        }
-+    }
-+}
++# The hmac module implicitly defaults to using MD5.
++# Support using a stronger algorithm for the challenge/response code:
++HMAC_DIGEST_NAME='sha256'
 +
- GEN_CONSTRUCTOR(md5)
- GEN_CONSTRUCTOR(sha1)
- #ifdef _OPENSSL_SUPPORTS_SHA2
-@@ -794,14 +926,11 @@
- {
-     PyObject *m, *openssl_md_meth_names;
+ _mmap_counter = itertools.count()
  
-+    SSL_load_error_strings();
-+    SSL_library_init();
-     OpenSSL_add_all_digests();
-     ERR_load_crypto_strings();
+ default_family = 'AF_INET'
+@@ -413,12 +417,16 @@ def PipeClient(address):
+ WELCOME = b'#WELCOME#'
+ FAILURE = b'#FAILURE#'
  
--    /* TODO build EVP_functions openssl_* entries dynamically based
--     * on what hashes are supported rather than listing many
--     * but having some be unsupported.  Only init appropriate
--     * constants. */
--
-     Py_TYPE(&EVPtype) = &PyType_Type;
-     if (PyType_Ready(&EVPtype) < 0)
-         return;
++def get_digestmod_for_hmac():
++    import hashlib
++    return getattr(hashlib, HMAC_DIGEST_NAME)
++
+ def deliver_challenge(connection, authkey):
+     import hmac
+     assert isinstance(authkey, bytes)
+     message = os.urandom(MESSAGE_LENGTH)
+     connection.send_bytes(CHALLENGE + message)
+-    digest = hmac.new(authkey, message).digest()
++    digest = hmac.new(authkey, message, get_digestmod_for_hmac()).digest()
+     response = connection.recv_bytes(256)        # reject large message
+     if response == digest:
+         connection.send_bytes(WELCOME)
+@@ -432,7 +440,7 @@ def answer_challenge(connection, authkey):
+     message = connection.recv_bytes(256)         # reject large message
+     assert message[:len(CHALLENGE)] == CHALLENGE, 'message = %r' % message
+     message = message[len(CHALLENGE):]
+-    digest = hmac.new(authkey, message).digest()
++    digest = hmac.new(authkey, message, get_digestmod_for_hmac()).digest()
+     connection.send_bytes(digest)
+     response = connection.recv_bytes(256)        # reject large message
+     if response != WELCOME:
+
+From 82b181a2c55be0f0766fdf1f0a3e950d22fe0602 Mon Sep 17 00:00:00 2001
+From: Petr Viktorin <pviktori@redhat.com>
+Date: Mon, 19 Aug 2019 13:59:40 +0200
+Subject: [PATCH 10/11] Make uuid.uuid3 work (using libuuid via ctypes)
+
+---
+ Lib/uuid.py | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/Lib/uuid.py b/Lib/uuid.py
+index 80d33c0bd83f..bfb7477b5f58 100644
+--- a/Lib/uuid.py
++++ b/Lib/uuid.py
+@@ -455,6 +455,7 @@ def _netbios_getnode():
+ 
+ # If ctypes is available, use it to find system routines for UUID generation.
+ _uuid_generate_time = _UuidCreate = None
++_uuid_generate_md5 = None
+ try:
+     import ctypes, ctypes.util
+     import sys
+@@ -471,6 +472,8 @@ def _netbios_getnode():
+             continue
+         if hasattr(lib, 'uuid_generate_time'):
+             _uuid_generate_time = lib.uuid_generate_time
++            # The library that has uuid_generate_time should have md5 too.
++            _uuid_generate_md5 = getattr(lib, 'uuid_generate_md5')
+             break
+     del _libnames
+ 
+@@ -595,6 +598,11 @@ def uuid1(node=None, clock_seq=None):
+ 
+ def uuid3(namespace, name):
+     """Generate a UUID from the MD5 hash of a namespace UUID and a name."""
++    if _uuid_generate_md5:
++        _buffer = ctypes.create_string_buffer(16)
++        _uuid_generate_md5(_buffer, namespace.bytes, name, len(name))
++        return UUID(bytes=_buffer.raw)
++
+     from hashlib import md5
+     hash = md5(namespace.bytes + name).digest()
+     return UUID(bytes=hash[:16], version=3)
+

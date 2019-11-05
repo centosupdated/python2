@@ -5,8 +5,9 @@
 # Note that the bcond macros are named for the CLI option they create.
 # "%%bcond_without" means "ENABLE by default and create a --without option"
 
-# Ability to reuse RPM-installed pip using rewheel
-%bcond_without rewheel
+# Whether to use RPM build wheels from the python2-{pip,setuptools}-wheel package
+# Uses upstream bundled prebuilt wheels otherwise
+%bcond_without rpmwheels
 
 # Extra build for debugging the interpreter or C-API extensions
 # (the -debug subpackages)
@@ -102,8 +103,8 @@
 Summary: An interpreted, interactive, object-oriented programming language
 Name: %{python}
 # Remember to also rebase python2-docs when changing this:
-Version: 2.7.15
-Release: 24%{?dist}
+Version: 2.7.16
+Release: 12%{?dist}
 License: Python
 Group: Development/Languages
 Requires: %{python}-libs%{?_isa} = %{version}-%{release}
@@ -165,18 +166,21 @@ BuildRequires: valgrind-devel
 
 BuildRequires: zlib-devel
 
-%if %{with rewheel}
-BuildRequires: python2-setuptools
-Requires: python2-setuptools
-
-BuildRequires: python2-pip
-Requires: python2-pip
-%endif # rewheel
+%if %{with rpmwheels}
+BuildRequires: python2-setuptools-wheel
+BuildRequires: python2-pip-wheel
+%endif
 
 # Runtime require alternatives
 Requires:         %{_sbindir}/alternatives
 Requires(post):   %{_sbindir}/alternatives
 Requires(postun): %{_sbindir}/alternatives
+
+# Previously, this was required for our rewheel patch to work.
+# This is technically no longer needed, but we keep it recommended
+# for the developer experience.
+Recommends: python2-setuptools
+Recommends: python2-pip
 
 
 # =======================
@@ -562,20 +566,15 @@ Patch144: 00144-no-gdbm.patch
 
 # 00146 #
 # Support OpenSSL FIPS mode (e.g. when OPENSSL_FORCE_FIPS_MODE=1 is set)
-# - handle failures from OpenSSL (e.g. on attempts to use MD5 in a
+# - handle some failures from OpenSSL (e.g. on attempts to use MD5 in a
 #   FIPS-enforcing environment)
 # - add a new "usedforsecurity" keyword argument to the various digest
 #   algorithms in hashlib so that you can whitelist a callsite with
 #   "usedforsecurity=False"
-# (sent upstream for python 3 as http://bugs.python.org/issue9216; this is a
-# backport to python 2.7; see RHEL6 patch 119)
-# - enforce usage of the _hashlib implementation: don't fall back to the _md5
-#   and _sha* modules (leading to clearer error messages if fips selftests
-#   fail)
 # - don't build the _md5 and _sha* modules; rely on the _hashlib implementation
 #   of hashlib (for example, md5.py will use _hashlib's implementation of MD5,
 #   if permitted by the FIPS setting)
-# (rhbz#563986)
+# Resolves: rhbz#1734126
 Patch146: 00146-hashlib-fips.patch
 
 # 00147 #
@@ -650,14 +649,6 @@ Patch167: 00167-disable-stack-navigation-tests-when-optimized-in-test_gdb.patch
 # (rhbz#849994)
 Patch168: 00168-distutils-cflags.patch
 
-# 00169 #
-# Use SHA-256 rather than implicitly using MD5 within the challenge handling
-# in multiprocessing.connection
-#
-# Sent upstream as http://bugs.python.org/issue17258
-# (rhbz#879695)
-Patch169: 00169-avoid-implicit-usage-of-md5-in-multiprocessing.patch
-
 # 00170 #
 # In debug builds, try to print repr() when a C-level assert fails in the
 # garbage collector (typically indicating a reference-counting error
@@ -705,10 +696,15 @@ Patch185: 00185-urllib2-honors-noproxy-for-ftp.patch
 Patch187: 00187-add-RPATH-to-pyexpat.patch
 
 # 00189 #
+# Instead of bundled wheels, use our RPM packaged wheels from
+# /usr/share/python2-wheels
+Patch189: 00189-use-rpm-wheels.patch
+
+# 00190 #
 # Fixes gdb py-bt command not to raise exception while processing
 # statements from eval
 # rhbz#1008154 (patch by Attila Fazekas)
-Patch189: 00189-gdb-py-bt-dont-raise-exception-from-eval.patch
+Patch190: 00190-gdb-py-bt-dont-raise-exception-from-eval.patch
 
 # 00191 #
 # Disabling NOOP test as it fails without internet connection
@@ -720,9 +716,6 @@ Patch191: 00191-disable-NOOP.patch
 # rhbz#1066708
 # Patch provided by John C. Peterson
 Patch193: 00193-enable-loading-sqlite-extensions.patch
-
-# 00198 #
-Patch198: 00198-add-rewheel-module.patch
 
 # 00257 #
 # Python's threading library doesn't use the monotonic clock when handling wait timeouts,
@@ -743,31 +736,43 @@ Patch288: 00288-ambiguous-python-version-rpmbuild-warn.patch
 # (we handle it it in Setup.dist, see Patch0)
 Patch289: 00289-disable-nis-detection.patch
 
-# 00310 #
-# CVE-2018-14647
-# Use XML_SetHashSalt in _elementtree
-# rhbz#1632095
-# Fixed upstream: https://bugs.python.org/issue34623
-Patch310: 00310-use-xml-sethashsalt-in-elementtree.patch
-
-# 00311 #
-# Fix test_dbm_gnu for gdbm 1.15 which fails on ppc64le
-# Resolves: rhbz#1638716
-# Fixed upstream: https://bugs.python.org/issue33901
-Patch311: 00311-fix-test_dbm_gnu.patch
-
-# 00313 #
-# Add choices for sort option of cProfile for better output message
-# Fixed upstream: http://bugs.python.org/issue23420
-# Resolves: https://bugzilla.redhat.com/show_bug.cgi?id=1649473
-Patch313: 00313-cprofile-sort-option.patch
-
 # 00320 #
 # Security fix for CVE-2019-9636 and CVE-2019-10160: Information Disclosure due to urlsplit improper NFKC normalization
 # Fixed upstream: https://bugs.python.org/issue36216 and https://bugs.python.org/issue36742
-# Resolves: https://bugzilla.redhat.com/show_bug.cgi?id=1693974
-# and https://bugzilla.redhat.com/show_bug.cgi?id=1714757
+# Resolves: https://bugzilla.redhat.com/show_bug.cgi?id=1689327
 Patch320: 00320-CVE-2019-9636-and-CVE-2019-10160.patch
+
+# 00323 #
+# Coverity scan fixes
+# Fixed upstream:
+# https://bugs.python.org/issue13096
+# https://bugs.python.org/issue36147
+# https://bugs.python.org/issue36179
+# https://bugs.python.org/issue36212
+# https://bugs.python.org/issue36289
+# https://bugs.python.org/issue36291
+# https://bugs.python.org/issue36186
+# https://bugs.python.org/issue18368
+# https://bugs.python.org/issue36367
+# https://bugs.python.org/issue36262
+# https://bugs.python.org/issue36459
+# Resolves: https://bugzilla.redhat.com/show_bug.cgi?id=1690919
+Patch323: 00323-coverity-scan-fixes.patch
+
+# 00324 #
+# Disallow control chars in http URLs
+# Security fix for CVE-2019-9740 and CVE-2019-9947
+# Fixed upstream: https://bugs.python.org/issue30458
+# Resolves: https://bugzilla.redhat.com/show_bug.cgi?id=1703539
+# and https://bugzilla.redhat.com/show_bug.cgi?id=1704367
+Patch324: 00324-disallow-control-chars-in-http-urls.patch
+
+# 00325 #
+# Unnecessary URL scheme exists to allow local_file:// reading file  in urllib
+# Security fix for CVE-2019-9948
+# Fixed upstream: https://bugs.python.org/issue35907
+# Resolves: https://bugzilla.redhat.com/show_bug.cgi?id=1704176
+Patch325: 00325-CVE-2019-9948.patch
 
 # (New patches go here ^^^)
 #
@@ -834,6 +839,14 @@ Requires: glibc%{?_isa} >= 2.24.90-26
 Requires: gdbm%{?_isa} >= 1:1.13
 %endif
 
+%if %{with rpmwheels}
+Requires: python2-setuptools-wheel
+Requires: python2-pip-wheel
+%else
+Provides: bundled(python2-pip) = 18.1
+Provides: bundled(python2-setuptools) = 40.6.2
+%endif
+
 %description libs
 This package contains files used to embed Python 2 into applications.
 
@@ -851,6 +864,15 @@ Requires: pkgconfig
 # python3-rpm-generators needs python3-setuptools, so we cannot have it yet
 Requires: python3-rpm-generators
 %endif
+
+# This is not "API" (packages that need setuptools should still BuildRequire it)
+# However some packages apparently can build both with and without setuptools
+# producing egg-info as file or directory (depending on setuptools presence).
+# Directory-to-file updates are problematic in RPM, so we ensure setuptools is
+# installed when -devel is required.
+# See https://bugzilla.redhat.com/show_bug.cgi?id=1623922
+# See https://fedoraproject.org/wiki/Packaging:Directory_Replacement
+Requires: python2-setuptools
 
 # https://bugzilla.redhat.com/show_bug.cgi?id=1217376
 # https://bugzilla.redhat.com/show_bug.cgi?id=1496757
@@ -1038,7 +1060,7 @@ rm -r Modules/zlib || exit 1
 %if !%{with_gdbm}
 %patch144 -p1
 %endif
-#patch146 -p1
+%patch146 -p1
 %patch147 -p1
 %patch153 -p0
 %patch155 -p1
@@ -1048,26 +1070,28 @@ rm -r Modules/zlib || exit 1
 mv Modules/cryptmodule.c Modules/_cryptmodule.c
 %patch167 -p1
 %patch168 -p1
-%patch169 -p1
 %patch170 -p1
 %patch174 -p1 -b .fix-for-usr-move
 %patch180 -p1
 %patch181 -p1
 %patch185 -p1
 %patch187 -p1
+
+%if %{with rpmwheels}
 %patch189 -p1
+rm Lib/ensurepip/_bundled/*.whl
+%endif
+
+%patch190 -p1
 %patch191 -p1
 %patch193 -p1
-%if %{with rewheel}
-%patch198 -p1
-%endif
 %patch257 -p1
 %patch288 -p1
 %patch289 -p1
-%patch310 -p1
-%patch311 -p1
-%patch313 -p1
 %patch320 -p1
+%patch323 -p1
+%patch324 -p1
+%patch325 -p1
 
 # This shouldn't be necesarry, but is right now (2.2a3)
 find -name "*~" |xargs rm -f
@@ -1506,6 +1530,11 @@ find %{buildroot} -type f -a -name "*.py" -print0 | \
 /usr/bin/chmod 755 %{buildroot}%{_libdir}/libpython%{pybasever}_d.so.1.0
 %endif
 
+# Remove pyc/pyo files from /usr/bin
+# They are not needed, and due to them, the resulting RPM is not multilib-clean
+# https://bugzilla.redhat.com/show_bug.cgi?id=1703575
+rm %{buildroot}%{_bindir}/*.py{c,o}
+
 # Remove the /usr/bin/python executable so that the user can chose where it
 # points to by installing streams of the @python module
 rm %{buildroot}%{_bindir}/python
@@ -1528,6 +1557,7 @@ rm %{buildroot}%{_bindir}/python-config
 touch %{buildroot}%{_bindir}/unversioned-python
 touch %{buildroot}%{_mandir}/man1/python.1.gz
 
+
 # ======================================================
 # Running the upstream test suite
 # ======================================================
@@ -1538,6 +1568,8 @@ CheckPython() {
   ConfName=$1
   BinaryName=$2
   ConfDir=$(pwd)/build/$ConfName
+
+  export OPENSSL_CONF=/non-existing-file
 
   echo STARTING: CHECKING OF PYTHON FOR CONFIGURATION: $ConfName
 
@@ -1567,8 +1599,7 @@ CheckPython() {
   # our non-standard decorators take effect on the relevant tests:
   #   @unittest._skipInRpmBuild(reason)
   #   @unittest._expectedFailureInRpmBuild
-  WITHIN_PYTHON_RPM_BUILD= EXTRATESTOPTS="$EXTRATESTOPTS -x test_ftplib test_poplib test_ssl \
-  -x test_httplib -x test_urllib2_localnet -x test_distutils" make test
+  WITHIN_PYTHON_RPM_BUILD= EXTRATESTOPTS="$EXTRATESTOPTS -x test_distutils" make test
 
   popd
 
@@ -1784,11 +1815,11 @@ fi
 
 %dir %{pylibdir}/ensurepip/
 %{pylibdir}/ensurepip/*.py*
+%if %{with rpmwheels}
 %exclude %{pylibdir}/ensurepip/_bundled
-
-%if %{with rewheel}
-%dir %{pylibdir}/ensurepip/rewheel/
-%{pylibdir}/ensurepip/rewheel/*.py*
+%else
+%dir %{pylibdir}/ensurepip/_bundled
+%{pylibdir}/ensurepip/_bundled/*.whl
 %endif
 
 
@@ -1999,16 +2030,56 @@ fi
 # ======================================================
 
 %changelog
-* Fri Jun 07 2019 Charalampos Stratakis <cstratak@redhat.com> - 2.7.15-24
+* Tue Sep 03 2019 Tomas Orsava <torsava@redhat.com> - 2.7.16-12
+- Adding FIPS compliance to Python 2 in RHEL8:
+  - Updated patch 146 with a new version of the FIPS patch
+  - Patch 169 has been removed, obsoleted by the updated patch 146
+Resolves: rhbz#1734126
+
+* Tue Jul 02 2019 Miro Hrončok <mhroncok@redhat.com> - 2.7.16-11
+- Use RPM built wheels of pip and setuptools in ensurepip instead of our rewheel patch
+- Require python2-setuptools from python2-devel to prevent packaging errors
+Resolves: rhbz#1718398
+
+* Tue Jun 11 2019 Charalampos Stratakis <cstratak@redhat.com> - 2.7.16-10
+- Fix urlparse.urlsplit() error message for Unicode URL
+Resolves: rhbz#1689327
+
+* Fri Jun 07 2019 Charalampos Stratakis <cstratak@redhat.com> - 2.7.16-9
 - Security fix for CVE-2019-10160
-Resolves: rhbz#1714757
+Resolves: rhbz#1689327
 
-* Fri May 03 2019 Charalampos Stratakis <cstratak@redhat.com> - 2.7.15-23
+* Thu May 30 2019 Charalampos Stratakis <cstratak@redhat.com> - 2.7.16-8
+- Security fix for CVE-2019-9948
+Resolves: rhbz#1704176
+
+* Thu May 30 2019 Charalampos Stratakis <cstratak@redhat.com> - 2.7.16-7
+- Disallow control chars in http URLs
+- Fixes CVE-2019-9740 and CVE-2019-9947
+Resolves: rhbz#1703539 and rhbz#1704367
+
+* Tue May 21 2019 Tomas Orsava <torsava@redhat.com> - 2.7.16-6
+- Remove pyc/pyo files from /usr/bin
+Resolves: rhbz#1696741
+
+* Fri May 03 2019 Charalampos Stratakis <cstratak@redhat.com> - 2.7.16-5
 - Updated fix for CVE-2019-9636
-Resolves: rhbz#1714757
+Resolves: rhbz#1689327
 
-* Wed Apr 3 2019 Charalampos Stratakis <cstratak@redhat.com> - 2.7.15-22
-- Security fix for CVE-2019-9636 (rhbz#1693974)
+* Thu Apr 25 2019 Tomas Orsava <torsava@redhat.com> - 2.7.16-4
+- Bumping due to problems with modular RPM upgrade path
+- Resolves: rhbz#1695587
+
+* Fri Apr 12 2019 Charalampos Stratakis <cstratak@redhat.com> - 2.7.16-3
+- Fix coverity scan static analysis issues
+Resolves: rhbz#1690919
+
+* Wed Apr 3 2019 Charalampos Stratakis <cstratak@redhat.com> - 2.7.16-2
+- Security fix for CVE-2019-9636 (rhbz#1689327)
+
+* Tue Feb 19 2019 Charalampos Stratakis <cstratak@redhat.com> - 2.7.16-1
+- Update to 2.7.16
+Resolves: rhbz#1680967
 
 * Wed Dec 12 2018 Tomas Orsava <torsava@redhat.com> - 2.7.15-21
 - Fix Tkinter
