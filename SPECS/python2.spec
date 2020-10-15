@@ -103,8 +103,8 @@
 Summary: An interpreted, interactive, object-oriented programming language
 Name: %{python}
 # Remember to also rebase python2-docs when changing this:
-Version: 2.7.17
-Release: 2%{?dist}
+Version: 2.7.18
+Release: 1%{?dist}
 License: Python
 Group: Development/Languages
 Requires: %{python}-libs%{?_isa} = %{version}-%{release}
@@ -1953,6 +1953,10 @@ fi
 # ======================================================
 
 %changelog
+* Fri Oct 09 2020 Charalampos Stratakis <cstratak@redhat.com> - 2.7.18-1
+- Update to 2.7.18
+Resolves: rhbz#1886754
+
 * Mon Aug 17 2020 Tomas Orsava <torsava@redhat.com> - 2.7.17-2
 - Avoid infinite loop when reading specially crafted TAR files (CVE-2019-20907)
 Resolves: rhbz#1856481
