@@ -104,7 +104,7 @@ Summary: An interpreted, interactive, object-oriented programming language
 Name: %{python}
 # Remember to also rebase python2-docs when changing this:
 Version: 2.7.18
-Release: 1%{?dist}
+Release: 2%{?dist}
 License: Python
 Group: Development/Languages
 Requires: %{python}-libs%{?_isa} = %{version}-%{release}
@@ -702,6 +702,14 @@ Patch289: 00289-disable-nis-detection.patch
 # See: https://bugs.python.org/issue39017
 Patch351: 00351-cve-2019-20907-fix-infinite-loop-in-tarfile.patch
 
+# 00354 #
+# Reject control chars in HTTP method in httplib.putrequest to prevent
+# HTTP header injection
+#
+# Backported from Python 3.5-3.10 (and adjusted for py2's single-module httplib):
+# - https://bugs.python.org/issue39603
+Patch354: 00354-cve-2020-26116-http-request-method-crlf-injection-in-httplib.patch
+
 # (New patches go here ^^^)
 #
 # When adding new patches to "python2" and "python3" in Fedora, EL, etc.,
@@ -1015,6 +1023,8 @@ rm Lib/ensurepip/_bundled/*.whl
 
 # Patch 351 adds binary file for testing. We need to apply it using Git.
 git apply %{PATCH351}
+
+%patch354 -p1
 
 # This shouldn't be necesarry, but is right now (2.2a3)
 find -name "*~" |xargs rm -f
@@ -1953,6 +1963,10 @@ fi
 # ======================================================
 
 %changelog
+* Fri Oct 09 2020 Charalampos Stratakis <cstratak@redhat.com> - 2.7.18-2
+- Security fix for CVE-2020-26116: Reject control chars in HTTP method in httplib.putrequest
+Resolves: rhbz#1883258
+
 * Fri Oct 09 2020 Charalampos Stratakis <cstratak@redhat.com> - 2.7.18-1
 - Update to 2.7.18
 Resolves: rhbz#1886754
