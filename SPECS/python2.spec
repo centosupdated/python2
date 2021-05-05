@@ -104,7 +104,7 @@ Summary: An interpreted, interactive, object-oriented programming language
 Name: %{python}
 # Remember to also rebase python2-docs when changing this:
 Version: 2.7.18
-Release: 4%{?dist}
+Release: 5%{?dist}
 License: Python
 Group: Development/Languages
 Requires: %{python}-libs%{?_isa} = %{version}-%{release}
@@ -716,6 +716,13 @@ Patch354: 00354-cve-2020-26116-http-request-method-crlf-injection-in-httplib.pat
 # Backported from the upstream python3 branches: https://bugs.python.org/issue42938
 Patch357: 00357-CVE-2021-3177.patch
 
+# 00359 #
+# CVE-2021-23336 python: Web Cache Poisoning via urllib.parse.parse_qsl and
+# urllib.parse.parse_qs by using a semicolon in query parameters
+# Upstream: https://bugs.python.org/issue42967
+# Main BZ: https://bugzilla.redhat.com/show_bug.cgi?id=1928904
+Patch359: 00359-CVE-2021-23336.patch
+
 # (New patches go here ^^^)
 #
 # When adding new patches to "python2" and "python3" in Fedora, EL, etc.,
@@ -1041,6 +1048,7 @@ git apply %{PATCH351}
 
 %patch354 -p1
 %patch357 -p1
+%patch359 -p1
 
 # This shouldn't be necesarry, but is right now (2.2a3)
 find -name "*~" |xargs rm -f
@@ -1979,6 +1987,10 @@ fi
 # ======================================================
 
 %changelog
+* Fri Apr 16 2021 Charalampos Stratakis <cstratak@redhat.com> - 2.7.18-5
+- Fix for CVE-2021-23336
+Resolves: rhbz#1928904
+
 * Fri Jan 22 2021 Charalampos Stratakis <cstratak@redhat.com> - 2.7.18-4
 - Security fix for CVE-2021-3177
 Resolves: rhbz#1919163
