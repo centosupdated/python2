@@ -104,7 +104,7 @@ Summary: An interpreted, interactive, object-oriented programming language
 Name: %{python}
 # Remember to also rebase python2-docs when changing this:
 Version: 2.7.18
-Release: 5%{?dist}
+Release: 6%{?dist}
 License: Python
 Group: Development/Languages
 Requires: %{python}-libs%{?_isa} = %{version}-%{release}
@@ -710,6 +710,12 @@ Patch351: 00351-cve-2019-20907-fix-infinite-loop-in-tarfile.patch
 # - https://bugs.python.org/issue39603
 Patch354: 00354-cve-2020-26116-http-request-method-crlf-injection-in-httplib.patch
 
+# 00355 #
+# No longer call eval() on content received via HTTP in the CJK codec tests
+# Backported from the python3 branches upstream: https://bugs.python.org/issue41944
+# Resolves: https://bugzilla.redhat.com/show_bug.cgi?id=1889886
+Patch355: 00355-CVE-2020-27619.patch
+
 # 00357 #
 # Security fix for CVE-2021-3177
 # Stack-based buffer overflow in PyCArg_repr in _ctypes/callproc.c
@@ -1047,6 +1053,7 @@ rm Lib/ensurepip/_bundled/*.whl
 git apply %{PATCH351}
 
 %patch354 -p1
+%patch355 -p1
 %patch357 -p1
 %patch359 -p1
 
@@ -1987,6 +1994,10 @@ fi
 # ======================================================
 
 %changelog
+* Wed May 12 2021 Charalampos Stratakis <cstratak@redhat.com> - 2.7.18-6
+- Security fix for CVE-2020-27619: eval() call on content received via HTTP in the CJK codec tests
+Resolves: rhbz#1889886
+
 * Fri Apr 16 2021 Charalampos Stratakis <cstratak@redhat.com> - 2.7.18-5
 - Fix for CVE-2021-23336
 Resolves: rhbz#1928904
