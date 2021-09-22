@@ -104,7 +104,7 @@ Summary: An interpreted, interactive, object-oriented programming language
 Name: %{python}
 # Remember to also rebase python2-docs when changing this:
 Version: 2.7.18
-Release: 7%{?dist}
+Release: 8%{?dist}
 License: Python
 Group: Development/Languages
 Requires: %{python}-libs%{?_isa} = %{version}-%{release}
@@ -729,6 +729,34 @@ Patch357: 00357-CVE-2021-3177.patch
 # Main BZ: https://bugzilla.redhat.com/show_bug.cgi?id=1928904
 Patch359: 00359-CVE-2021-23336.patch
 
+# 00366 # e76b05ea3313854adf80e290c07d5b38fef606bb
+# CVE-2021-3733: Fix ReDoS in urllib AbstractBasicAuthHandler
+#
+# Fix Regular Expression Denial of Service (ReDoS) vulnerability in
+# urllib2.AbstractBasicAuthHandler. The ReDoS-vulnerable regex
+# has quadratic worst-case complexity and it allows cause a denial of
+# service when identifying crafted invalid RFCs. This ReDoS issue is on
+# the client side and needs remote attackers to control the HTTP server.
+#
+# Backported from Python 3 together with another backward-compatible
+# improvement of the regex from fix for CVE-2020-8492.
+#
+# Upstream: https://bugs.python.org/issue43075
+# Tracking bug: https://bugzilla.redhat.com/show_bug.cgi?id=1995234
+Patch366: 00366-CVE-2021-3733.patch
+
+# 00368 # 10dcf6732fb101ce89ad506a89365c6b1ff8c4e4
+# CVE-2021-3737: http client infinite line reading (DoS) after a HTTP 100 Continue
+#
+# Fixes http.client potential denial of service where it could get stuck reading
+# lines from a malicious server after a 100 Continue response.
+#
+# Backported from Python 3.
+#
+# Upstream: https://bugs.python.org/issue44022
+# Tracking bug: https://bugzilla.redhat.com/show_bug.cgi?id=1995162
+Patch368: 00368-CVE-2021-3737.patch
+
 # (New patches go here ^^^)
 #
 # When adding new patches to "python2" and "python3" in Fedora, EL, etc.,
@@ -1056,6 +1084,8 @@ git apply %{PATCH351}
 %patch355 -p1
 %patch357 -p1
 %patch359 -p1
+%patch366 -p1
+%patch368 -p1
 
 # This shouldn't be necesarry, but is right now (2.2a3)
 find -name "*~" |xargs rm -f
@@ -1994,6 +2024,10 @@ fi
 # ======================================================
 
 %changelog
+* Tue Sep 21 2021 Lumír Balhar <lbalhar@redhat.com> - 2.7.18-8
+- Security fixes for CVE-2021-3737 and CVE-2021-3733
+Resolves: rhbz#1995162 and rhbz#1995234
+
 * Thu Aug 05 2021 Tomas Orsava <torsava@redhat.com> - 2.7.18-7
 - Adjusted the postun scriptlets to enable upgrading to RHEL 9
 - Resolves: rhbz#1933055
