@@ -104,7 +104,7 @@ Summary: An interpreted, interactive, object-oriented programming language
 Name: %{python}
 # Remember to also rebase python2-docs when changing this:
 Version: 2.7.18
-Release: 8%{?dist}
+Release: 9%{?dist}
 License: Python
 Group: Development/Languages
 Requires: %{python}-libs%{?_isa} = %{version}-%{release}
@@ -757,6 +757,12 @@ Patch366: 00366-CVE-2021-3733.patch
 # Tracking bug: https://bugzilla.redhat.com/show_bug.cgi?id=1995162
 Patch368: 00368-CVE-2021-3737.patch
 
+# 00372 #
+# CVE-2021-4189: ftplib should not use the host from the PASV response
+# Upstream: https://bugs.python.org/issue43285
+# Tracking bug: https://bugzilla.redhat.com/show_bug.cgi?id=2036020
+Patch372: 00372-CVE-2021-4189.patch
+
 # (New patches go here ^^^)
 #
 # When adding new patches to "python2" and "python3" in Fedora, EL, etc.,
@@ -1086,6 +1092,7 @@ git apply %{PATCH351}
 %patch359 -p1
 %patch366 -p1
 %patch368 -p1
+%patch372 -p1
 
 # This shouldn't be necesarry, but is right now (2.2a3)
 find -name "*~" |xargs rm -f
@@ -2024,6 +2031,10 @@ fi
 # ======================================================
 
 %changelog
+* Wed Jan 12 2022 Charalampos Stratakis <cstratak@redhat.com> - 2.7.18-9
+- Security fix for CVE-2021-4189: ftplib should not use the host from the PASV response
+Resolves: rhbz#2036020
+
 * Tue Sep 21 2021 Lumír Balhar <lbalhar@redhat.com> - 2.7.18-8
 - Security fixes for CVE-2021-3737 and CVE-2021-3733
 Resolves: rhbz#1995162 and rhbz#1995234
