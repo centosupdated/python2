@@ -104,7 +104,7 @@ Summary: An interpreted, interactive, object-oriented programming language
 Name: %{python}
 # Remember to also rebase python2-docs when changing this:
 Version: 2.7.18
-Release: 11%{?dist}
+Release: 12%{?dist}
 License: Python
 Group: Development/Languages
 Requires: %{python}-libs%{?_isa} = %{version}-%{release}
@@ -807,6 +807,15 @@ Patch378: 00378-support-expat-2-4-5.patch
 # Backported from python3.
 Patch382: 00382-cve-2015-20107.patch
 
+# 00394 #
+# gh-98433: Fix quadratic time idna decoding.
+#
+# There was an unnecessary quadratic loop in idna decoding. This restores
+# the behavior to linear.
+#
+# Backported from python3.
+Patch394: 00394-cve-2022-45061-cpu-denial-of-service-via-inefficient-idna-decoder.patch
+
 # (New patches go here ^^^)
 #
 # When adding new patches to "python2" and "python3" in Fedora, EL, etc.,
@@ -1140,6 +1149,7 @@ git apply %{PATCH351}
 %patch377 -p1
 %patch378 -p1
 %patch382 -p1
+%patch394 -p1
 
 
 # This shouldn't be necesarry, but is right now (2.2a3)
@@ -2079,6 +2089,10 @@ fi
 # ======================================================
 
 %changelog
+* Wed Dec 21 2022 Charalampos Stratakis <cstratak@redhat.com> - 2.7.18-12
+- Security fix for CVE-2022-45061: CPU denial of service via inefficient IDNA decoder
+Resolves: rhbz#2144072
+
 * Fri Jun 17 2022 Charalampos Stratakis <cstratak@redhat.com> - 2.7.18-11
 - Security fix for CVE-2015-20107
 - Fix the test suite support for Expat >= 2.4.5
