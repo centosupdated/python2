@@ -104,7 +104,7 @@ Summary: An interpreted, interactive, object-oriented programming language
 Name: %{python}
 # Remember to also rebase python2-docs when changing this:
 Version: 2.7.18
-Release: 10%{?dist}
+Release: 13%{?dist}
 License: Python
 Group: Development/Languages
 Requires: %{python}-libs%{?_isa} = %{version}-%{release}
@@ -774,6 +774,48 @@ Patch372: 00372-CVE-2021-4189.patch
 # Tracking bug: https://bugzilla.redhat.com/show_bug.cgi?id=2047376
 Patch377: 00377-CVE-2022-0391.patch
 
+# 00378 #
+# Support expat 2.4.5
+#
+# Curly brackets were never allowed in namespace URIs
+# according to RFC 3986, and so-called namespace-validating
+# XML parsers have the right to reject them a invalid URIs.
+#
+# libexpat >=2.4.5 has become strcter in that regard due to
+# related security issues; with ET.XML instantiating a
+# namespace-aware parser under the hood, this test has no
+# future in CPython.
+#
+# References:
+# - https://datatracker.ietf.org/doc/html/rfc3968
+# - https://www.w3.org/TR/xml-names/
+#
+# Also, test_minidom.py: Support Expat >=2.4.5
+#
+# Upstream: https://bugs.python.org/issue46811
+#
+# Backported from Python 3.
+Patch378: 00378-support-expat-2-4-5.patch
+
+# 00382 #
+# Make mailcap refuse to match unsafe filenames/types/params (GH-91993)
+#
+# Upstream: https://github.com/python/cpython/issues/68966
+#
+# Tracker bug: https://bugzilla.redhat.com/show_bug.cgi?id=2075390
+#
+# Backported from python3.
+Patch382: 00382-cve-2015-20107.patch
+
+# 00394 #
+# gh-98433: Fix quadratic time idna decoding.
+#
+# There was an unnecessary quadratic loop in idna decoding. This restores
+# the behavior to linear.
+#
+# Backported from python3.
+Patch394: 00394-cve-2022-45061-cpu-denial-of-service-via-inefficient-idna-decoder.patch
+
 # (New patches go here ^^^)
 #
 # When adding new patches to "python2" and "python3" in Fedora, EL, etc.,
@@ -1105,6 +1147,10 @@ git apply %{PATCH351}
 %patch368 -p1
 %patch372 -p1
 %patch377 -p1
+%patch378 -p1
+%patch382 -p1
+%patch394 -p1
+
 
 # This shouldn't be necesarry, but is right now (2.2a3)
 find -name "*~" |xargs rm -f
@@ -2043,6 +2089,18 @@ fi
 # ======================================================
 
 %changelog
+* Thu Feb 16 2023 Josef Ridky <jridky@redhat.com> - 2.7.18-13
+- Add missing part of fix for CVE-2022-45061 (#2145071)
+
+* Wed Dec 21 2022 Charalampos Stratakis <cstratak@redhat.com> - 2.7.18-12
+- Security fix for CVE-2022-45061: CPU denial of service via inefficient IDNA decoder
+Resolves: rhbz#2144072
+
+* Fri Jun 17 2022 Charalampos Stratakis <cstratak@redhat.com> - 2.7.18-11
+- Security fix for CVE-2015-20107
+- Fix the test suite support for Expat >= 2.4.5
+Resolves: rhbz#2075390
+
 * Tue Feb 08 2022 Charalampos Stratakis <cstratak@redhat.com> - 2.7.18-10
 - Security fix for CVE-2022-0391: urlparse does not sanitize URLs containing ASCII newline and tabs
 Resolves: rhbz#2047376
